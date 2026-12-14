@@ -260,6 +260,7 @@
                   "api_key": "${env:NYO_API_KEY|}",
                   "base_url": "${env:NYO_BASE_URL|}",
                   "model": "halohalo/tts-hil",
+                  "segment_sentence_end": true,
                   "language": "hil",
                   "allow_insecure": false,
                   "tls_verify": true

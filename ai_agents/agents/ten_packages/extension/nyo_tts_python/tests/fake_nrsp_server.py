@@ -33,6 +33,8 @@ Fault injection rides on the API key (any key is valid except ``invalid``):
                         gateway does on an engine swap); later connections are normal
     ``<key>+idle<N>``   close with fatal ``idle_timeout`` (1001) after N ms with no client
                         message (the real gateway's idle rule, default 300 s there)
+    ``<key>+serial``    TTS: synthesize one request at a time per socket, in arrival order, as the
+                        real gateway's worker does (default: every request at once)
 Constructor kwargs give the same switches programmatically.
 Also: plain-HTTP ``GET /v1/models`` (same auth) lists models (``models=[...]`` overrides);
     ``endpointing_ms`` auto-cut emits final ``utt-N`` with metadata ``{model, finalize_id:
@@ -138,6 +140,7 @@ class _Opts:
     realtime: bool = False
     restart: bool = False
     idle_ms: int = 0
+    serial: bool = False
 
     @classmethod
     def from_key(cls, key: str) -> "_Opts":
@@ -151,7 +154,7 @@ class _Opts:
                 o.idle_ms = int(m[1])
             elif tok == "restart":
                 o.restart = True
-            elif tok in ("fatal", "nofinal", "dropfin", "ttserr"):
+            elif tok in ("fatal", "nofinal", "dropfin", "ttserr", "serial"):
                 setattr(o, tok, True)
             elif tok == "rt":
                 o.realtime = True
@@ -466,6 +469,7 @@ class _TtsSession:
         self.requests: dict[str, _TTSRequest] = {}
         self.dead: set[str] = set()  # flushed / finished request ids
         self.write_lock = asyncio.Lock()
+        self.turn = asyncio.Lock()  # +serial: the request being synthesized on this socket (FIFO waiters)
 
     async def run(self) -> None:
         try:
@@ -533,6 +537,14 @@ class _TtsSession:
             await self.ws.send(pack_tts_frame(seq, offset_ms, pcm))
 
     async def _synth(self, req: _TTSRequest) -> None:
+        if not self.opts.serial:
+            await self._synth_one(req)
+            return
+        with contextlib.suppress(asyncio.CancelledError):  # flushed while waiting for its turn
+            async with self.turn:
+                await self._synth_one(req)
+
+    async def _synth_one(self, req: _TTSRequest) -> None:
         sr = self.sample_rate
         samples = 0
         try:

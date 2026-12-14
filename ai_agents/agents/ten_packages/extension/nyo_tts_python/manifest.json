@@ -83,6 +83,9 @@
             "idle_open_end_ms": {
               "type": "int32"
             },
+            "segment_sentence_end": {
+              "type": "bool"
+            },
             "enable_words": {
               "type": "bool"
             },

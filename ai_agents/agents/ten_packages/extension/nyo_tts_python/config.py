@@ -41,6 +41,7 @@ _PARAM_FIELDS = (
     "segment_max_ms",
     "boundary_hint_ms",
     "idle_open_end_ms",
+    "segment_sentence_end",
     "enable_words",
     "gc_freeze",
 )
@@ -67,6 +68,9 @@ class NYOTTSConfig(BaseModel):
     boundary_hint_ms: int = DEFAULT_BOUNDARY_HINT_MS
     # an idle-open request (no text_input_end, all segments spoken) with no chunk for this long ends (0 = never)
     idle_open_end_ms: int = DEFAULT_IDLE_OPEN_END_MS
+    # one NRSP request per sentence: the open segment ends before a chunk that begins with whitespace when the
+    # chunk before it ended a sentence. For an engine that speaks only at the end of its request (SpeechT5, hil)
+    segment_sentence_end: bool = False
     enable_words: bool = False
     # Opt-in: gc.freeze() is process-wide (it affects every extension in the host).
     gc_freeze: bool = False
@@ -108,6 +112,8 @@ class NYOTTSConfig(BaseModel):
             v = getattr(self, name)
             if isinstance(v, bool) or not isinstance(v, int) or v < 0:
                 raise ValueError(f"{name} must be a non-negative integer (0 = off)")
+        if not isinstance(self.segment_sentence_end, bool):
+            raise ValueError("segment_sentence_end must be true or false")
 
     def to_str(self, sensitive_handling: bool = True) -> str:
         if not sensitive_handling:

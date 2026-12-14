@@ -227,6 +227,7 @@ class _Request:
     seg_base_ms: int = 0  # timeline position where the segment now playing starts (gateway: FIFO per socket)
     seg_failed: set = field(default_factory=set)  # segments lost to a transient failure (the request goes on)
     seg_started: float | None = None  # monotonic time the current segment's first text went out (segment_max_ms)
+    seg_sentence: bool = False  # the last text of the current segment ended a sentence (segment_sentence_end)
     seg_timer: asyncio.Task | None = None  # idle end (segment_idle_ms)
     hint_timer: asyncio.Task | None = None  # delayed sentence-boundary " " (boundary_hint_ms)
     firing: set = field(default_factory=set)  # timer tasks past their sleep: never cancelled (they hold send_lock)
@@ -793,6 +794,13 @@ class NYOTTSExtension(AsyncTTS2BaseExtension):
                     await self._end_segment(req, client, "segment_max_ms hard cut before a whitespace chunk")
                     req.seg_no += 1
                     req.seg_ended = req.seg_text = False
+                elif not blank and t.text[:1].isspace() and req.sent_on is client and self._sentence_cut_due(req):
+                    # segment_sentence_end: the chunk before this one ended a sentence and this one begins with
+                    # whitespace, so a new sentence starts here ("nyolab." + "ai" and "₱3." + "50" have none: never
+                    # cut). The finished sentence is spoken now; this chunk opens the next segment
+                    await self._end_segment(req, client, "segment_sentence_end before a whitespace chunk")
+                    req.seg_no += 1
+                    req.seg_ended = req.seg_text = False
                 wire = req.wire_id
                 text = t.text  # verbatim: a sentence boundary is hinted later (boundary_hint_ms), never inside "3.50"
                 self.metrics_add_input_characters(len(t.text))
@@ -845,6 +853,7 @@ class NYOTTSExtension(AsyncTTS2BaseExtension):
             if not req.seg_text:
                 req.seg_started = time.monotonic()
             req.sent_text = req.seg_text = True
+            req.seg_sentence = ends_sentence(text)
         req.last_activity = time.monotonic()
         if end:
             req.end_sent = req.seg_ended = True
@@ -864,6 +873,11 @@ class NYOTTSExtension(AsyncTTS2BaseExtension):
         """The open segment is older than segment_max_ms + HARD_CUT_EXTRA_MS: it may be cut without a sentence end."""
         age_ms = self._segment_age_ms(req)
         return age_ms is not None and age_ms >= self.config.segment_max_ms + HARD_CUT_EXTRA_MS
+
+    def _sentence_cut_due(self, req: _Request) -> bool:
+        """segment_sentence_end: the open segment's last text ended a sentence, so it may end before the next chunk."""
+        return bool(self.config and self.config.segment_sentence_end and req.open and req.seg_text
+                    and not req.seg_ended and req.seg_sentence)
 
     def _segment_too_long(self, req: _Request, text: str) -> bool:
         age_ms = self._segment_age_ms(req)
