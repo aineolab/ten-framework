@@ -56,6 +56,12 @@ def test_bad_model_rejected():
         make_config(model="orpheus")
 
 
+@pytest.mark.parametrize("value", ["false", 1])
+def test_bad_segment_sentence_end_rejected(value):
+    with pytest.raises(ValueError, match="segment_sentence_end"):
+        make_config(segment_sentence_end=value)
+
+
 def test_bad_sample_rate_rejected():
     with pytest.raises(ValueError, match="sample_rate"):
         make_config(sample_rate=12345)
